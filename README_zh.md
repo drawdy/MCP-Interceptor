@@ -415,7 +415,7 @@ macOS 可使用 `/Users/alice/projects`；Windows 的 JSON 路径应转义，例
 
 1. 先确认代理所在机器上的 `http://127.0.0.1:3006/healthz` 能正常响应。
 2. 点击 Chrome 工具栏中的 **MCP-Interceptor 图标**；图标隐藏时，先从 Chrome 扩展菜单将其固定。此处打开的是扩展的配置和授权页面。
-3. 在 **MCP Server Endpoint** 中填写 `http://localhost:3006/sse`，将 **Transport** 设为 **SSE**。
+3. 在 **MCP Server Endpoint** 中填写 `http://localhost:3006/sse`，将 **Transport** 设为 **SSE**（若服务端或 `MCP-Proxy` 通过 `--auth-token` / `MCP_PROXY_AUTH_TOKEN` 开启了 Bearer 鉴权，请在 **Auth Token / 认证令牌（可选）** 中填写对应 Token；未开启则留空）。
 4. 核对 **Chrome permission scope**，点击 **Grant access and connect**。必须点击此按钮才能申请访问权限，仅填写地址或刷新侧边栏不够。
 5. Chrome 弹出主机访问确认时，选择 **允许（Allow）**。如果之前已经授权，Chrome 可能不再弹出确认。
 6. 等待显示 **Connected**，再返回 AI 聊天页面；必要时刷新侧边栏中的 Server 和工具列表。

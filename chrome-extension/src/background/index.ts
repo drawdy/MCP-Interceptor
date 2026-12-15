@@ -13,6 +13,7 @@ import {
   normalizeToolsFromPrimitives as normalizeTools,
   createMcpClient,
   isExpectedConnectionFailure,
+  normalizeAuthToken,
   type TransportType,
   type ConnectionRequest,
 } from '../mcpclient/index';
@@ -53,6 +54,7 @@ const DEFAULT_CONNECTION_TYPE: ConnectionType = 'sse';
 let serverUrl: string = DEFAULT_SSE_URL;
 let hasConfiguredServer = false;
 let connectionType: ConnectionType = DEFAULT_CONNECTION_TYPE;
+let authToken: string = '';
 let isConnected: boolean = false;
 let connectionCount: number = 0;
 let isInitialized: boolean = false;
@@ -63,7 +65,7 @@ let isInitialized: boolean = false;
  */
 async function initializeServerConfig(): Promise<void> {
   try {
-    const result = await chrome.storage.local.get(['mcpServerUrl', 'mcpConnectionType']);
+    const result = await chrome.storage.local.get(['mcpServerUrl', 'mcpConnectionType', 'mcpAuthToken']);
 
     // Load connection type first to determine default URL
     connectionType = (result.mcpConnectionType as ConnectionType) || DEFAULT_CONNECTION_TYPE;
@@ -77,17 +79,20 @@ async function initializeServerConfig(): Promise<void> {
     const storedUrl = typeof result.mcpServerUrl === 'string' ? result.mcpServerUrl.trim() : '';
     hasConfiguredServer = storedUrl.length > 0;
     serverUrl = storedUrl || defaultUrl;
+    authToken = normalizeAuthToken(result.mcpAuthToken);
     isInitialized = true;
 
     logger.debug('[Background] Server config loaded from storage:', {
       url: serverUrl,
       type: connectionType,
+      hasAuthToken: Boolean(authToken),
     });
   } catch (error) {
     logger.warn('[Background] Failed to load server config from storage, using defaults:', error);
     connectionType = DEFAULT_CONNECTION_TYPE;
     serverUrl = DEFAULT_SSE_URL;
     hasConfiguredServer = false;
+    authToken = '';
     isInitialized = true;
   }
 }
@@ -108,6 +113,10 @@ async function waitForInitialization(): Promise<void> {
  */
 function getServerUrl(): string {
   return serverUrl;
+}
+
+function getAuthToken(): string {
+  return authToken;
 }
 
 /**
@@ -162,13 +171,20 @@ function getMcpPermissionRequiredMessage(uri: string): string {
  * Update the server configuration
  * Replaces mcpInterface.updateServerUrl()
  */
-function updateServerConfig(url: string, type?: ConnectionType): void {
+function updateServerConfig(url: string, type?: ConnectionType, token?: string): void {
   serverUrl = url.trim();
   hasConfiguredServer = serverUrl.length > 0;
   if (type) {
     connectionType = type;
   }
-  logger.debug('[Background] Server config updated to:', { url, type: connectionType });
+  if (token !== undefined) {
+    authToken = normalizeAuthToken(token);
+  }
+  logger.debug('[Background] Server config updated to:', {
+    url,
+    type: connectionType,
+    hasAuthToken: Boolean(authToken),
+  });
 }
 
 /**
@@ -264,6 +280,9 @@ function categorizeToolError(error: Error): { isConnectionError: boolean; isTool
     /network request failed/i,
     /timed out/i,
     /err_connection_[a-z_]+/i,
+    /\b401\b/i,
+    /unauthorized/i,
+    /authentication failed/i,
   ];
 
   // Check tool errors first (highest priority)
@@ -334,7 +353,7 @@ async function initializeExtension() {
     // Try to connect to the server immediately
     let isConnected = false;
     try {
-      await tryConnectToServer(serverUrl, connectionType);
+      await tryConnectToServer(serverUrl, connectionType, getAuthToken());
       // After connection attempt, check if we're actually connected
       isConnected = await checkMcpServerConnection();
       logger.debug(`Initial connection attempt result: ${isConnected ? 'connected' : 'failed'}`);
@@ -353,7 +372,12 @@ async function initializeExtension() {
     if (isConnected) {
       try {
         logger.debug('[Background] Server connected, fetching and broadcasting initial tools...');
-        const primitives = await getPrimitivesWithBackwardsCompatibility(serverUrl, false, connectionType);
+        const primitives = await getPrimitivesWithBackwardsCompatibility(
+          serverUrl,
+          false,
+          connectionType,
+          getAuthToken(),
+        );
         logger.debug(`Retrieved ${primitives.length} primitives for initial broadcast`);
 
         const tools = normalizeTools(primitives);
@@ -379,7 +403,11 @@ async function initializeExtension() {
  * @param uri - The MCP server URI to connect to
  * @returns Promise that resolves when connection attempt is complete (success or failure)
  */
-async function tryConnectToServer(uri: string, type: ConnectionType = connectionType): Promise<void> {
+async function tryConnectToServer(
+  uri: string,
+  type: ConnectionType = connectionType,
+  token: string = getAuthToken(),
+): Promise<void> {
   if (!hasConfiguredServer) {
     logger.debug('[Background] Skipping MCP connection attempt: no server is configured');
     return;
@@ -406,7 +434,7 @@ async function tryConnectToServer(uri: string, type: ConnectionType = connection
   );
 
   try {
-    await runWithBackwardsCompatibility(uri, type);
+    await runWithBackwardsCompatibility(uri, type, token);
 
     logger.debug('MCP client connected successfully');
     updateConnectionStatus(true);
@@ -415,7 +443,7 @@ async function tryConnectToServer(uri: string, type: ConnectionType = connection
     // Also broadcast available tools after successful connection
     try {
       logger.debug('[Background] Connection successful, fetching and broadcasting tools...');
-      const primitives = await getPrimitivesWithBackwardsCompatibility(uri, true, type);
+      const primitives = await getPrimitivesWithBackwardsCompatibility(uri, true, type, token);
       logger.debug(`Retrieved ${primitives.length} primitives after connection`);
 
       const tools = normalizeTools(primitives);
@@ -448,7 +476,7 @@ async function tryConnectToServer(uri: string, type: ConnectionType = connection
 
       setTimeout(() => {
         isConnecting = false; // Reset connecting flag
-        tryConnectToServer(uri).catch(() => {}); // Try again
+        tryConnectToServer(uri, type, getAuthToken()).catch(() => {}); // Try again
       }, delayMs);
     } else {
       logger.debug('Maximum connection attempts reached. Will try again during periodic check.');
@@ -483,7 +511,12 @@ setInterval(async () => {
     if (isConnected) {
       try {
         logger.debug('[Background] Periodic check: Connection established, fetching and broadcasting tools...');
-        const primitives = await getPrimitivesWithBackwardsCompatibility(getServerUrl(), true, connectionType);
+        const primitives = await getPrimitivesWithBackwardsCompatibility(
+          getServerUrl(),
+          true,
+          connectionType,
+          getAuthToken(),
+        );
         logger.debug(`Periodic check: Retrieved ${primitives.length} primitives`);
 
         const tools = normalizeTools(primitives);
@@ -515,7 +548,7 @@ setInterval(async () => {
       logger.warn('[Background] Error resetting MCP connection state:', error);
     }
 
-    tryConnectToServer(serverUrl, connectionType).catch(() => {});
+    tryConnectToServer(serverUrl, connectionType, getAuthToken()).catch(() => {});
   }
 }, PERIODIC_CHECK_INTERVAL);
 
@@ -670,7 +703,14 @@ async function handleMcpMessage(
         }
 
         logger.debug(`Calling tool: ${toolName} from adapter: ${adapterName || 'unknown'}`);
-        result = await callToolWithBackwardsCompatibility(getServerUrl(), toolName, args || {}, adapterName);
+        result = await callToolWithBackwardsCompatibility(
+          getServerUrl(),
+          toolName,
+          args || {},
+          adapterName,
+          connectionType,
+          getAuthToken(),
+        );
         logger.debug(`Tool call completed: ${toolName}`);
         break;
       }
@@ -714,6 +754,7 @@ async function handleMcpMessage(
             getServerUrl(),
             forceRefresh,
             connectionType,
+            getAuthToken(),
           );
           logger.debug(`Retrieved ${primitives.length} primitives from server`);
 
@@ -736,10 +777,16 @@ async function handleMcpMessage(
         try {
           // The toolbar popup may have just saved the endpoint after the user
           // granted host access. Refresh storage before validating connection state.
-          const storedConfig = await chrome.storage.local.get(['mcpServerUrl', 'mcpConnectionType']);
+          const storedConfig = await chrome.storage.local.get(['mcpServerUrl', 'mcpConnectionType', 'mcpAuthToken']);
           const storedUrl = typeof storedConfig.mcpServerUrl === 'string' ? storedConfig.mcpServerUrl.trim() : '';
+          const storedToken = normalizeAuthToken(storedConfig.mcpAuthToken);
+          authToken = storedToken;
           if (storedUrl) {
-            updateServerConfig(storedUrl, (storedConfig.mcpConnectionType as ConnectionType) || connectionType);
+            updateServerConfig(
+              storedUrl,
+              (storedConfig.mcpConnectionType as ConnectionType) || connectionType,
+              storedToken,
+            );
           }
 
           if (!hasConfiguredServer) {
@@ -757,6 +804,12 @@ async function handleMcpMessage(
             break;
           }
 
+          broadcastConfigUpdateToContentScripts({
+            uri: getServerUrl(),
+            connectionType,
+            hasAuthToken: Boolean(authToken),
+          });
+
           // Broadcast reconnection started status
           broadcastConnectionStatusToContentScripts(false, 'Reconnecting...');
 
@@ -767,7 +820,7 @@ async function handleMcpMessage(
           resetMcpConnectionState();
 
           // Set a reasonable timeout for the reconnection process
-          const reconnectionPromise = forceReconnectToMcpServer(getServerUrl(), connectionType);
+          const reconnectionPromise = forceReconnectToMcpServer(getServerUrl(), connectionType, getAuthToken());
           const timeoutPromise = new Promise<void>((_, reject) =>
             setTimeout(() => reject(new Error('Reconnection timeout after 20 seconds')), 20000),
           );
@@ -786,7 +839,12 @@ async function handleMcpMessage(
           if (isConnected) {
             try {
               logger.debug('[Background] Fetching tools after successful reconnection...');
-              const primitives = await getPrimitivesWithBackwardsCompatibility(getServerUrl(), true, connectionType);
+              const primitives = await getPrimitivesWithBackwardsCompatibility(
+                getServerUrl(),
+                true,
+                connectionType,
+                getAuthToken(),
+              );
               logger.debug(`Retrieved ${primitives.length} primitives after reconnection`);
 
               const tools = normalizeTools(primitives);
@@ -829,10 +887,11 @@ async function handleMcpMessage(
       }
 
       case 'mcp:get-server-config': {
-        const stored = await chrome.storage.local.get(['mcpServerUrl', 'mcpConnectionType']);
+        const stored = await chrome.storage.local.get(['mcpServerUrl', 'mcpConnectionType', 'mcpAuthToken']);
         result = {
           uri: typeof stored.mcpServerUrl === 'string' ? stored.mcpServerUrl : '',
           connectionType: stored.mcpConnectionType || connectionType,
+          hasAuthToken: Boolean(normalizeAuthToken(stored.mcpAuthToken)),
         };
         break;
       }
@@ -843,6 +902,15 @@ async function handleMcpMessage(
           throw new Error('Invalid server config: a non-empty uri is required');
         }
         const normalizedUri = config.uri.trim();
+
+        const hasAuthTokenField = Object.prototype.hasOwnProperty.call(config, 'authToken');
+        let nextAuthToken = authToken;
+        if (hasAuthTokenField && config.authToken !== undefined) {
+          if (typeof config.authToken !== 'string') {
+            throw new Error('Invalid server config: authToken must be a string');
+          }
+          nextAuthToken = normalizeAuthToken(config.authToken);
+        }
 
         // Auto-detect transport type from URI if not specified
         let newType = config.connectionType as ConnectionType;
@@ -861,11 +929,16 @@ async function handleMcpMessage(
         await chrome.storage.local.set({
           mcpServerUrl: normalizedUri,
           mcpConnectionType: newType,
+          mcpAuthToken: nextAuthToken,
         });
-        updateServerConfig(normalizedUri, newType);
+        updateServerConfig(normalizedUri, newType, nextAuthToken);
 
-        // Broadcast config update immediately.
-        broadcastConfigUpdateToContentScripts({ uri: normalizedUri, connectionType: newType });
+        // Broadcast config update immediately without exposing the raw token.
+        broadcastConfigUpdateToContentScripts({
+          uri: normalizedUri,
+          connectionType: newType,
+          hasAuthToken: Boolean(nextAuthToken),
+        });
 
         // Start async reconnection but don't block the response
         const reconnectPromise = (async () => {
@@ -877,7 +950,7 @@ async function handleMcpMessage(
               logger.info(message);
               return;
             }
-            await forceReconnectToMcpServer(normalizedUri, newType);
+            await forceReconnectToMcpServer(normalizedUri, newType, nextAuthToken);
             const isConnected = await checkMcpServerConnection();
             updateConnectionStatus(isConnected);
             broadcastConnectionStatusToContentScripts(isConnected);
@@ -886,7 +959,12 @@ async function handleMcpMessage(
             // If connected, fetch and broadcast tools
             if (isConnected) {
               try {
-                const primitives = await getPrimitivesWithBackwardsCompatibility(normalizedUri, true, newType);
+                const primitives = await getPrimitivesWithBackwardsCompatibility(
+                  normalizedUri,
+                  true,
+                  newType,
+                  nextAuthToken,
+                );
                 const tools = normalizeTools(primitives);
                 broadcastToolsUpdateToContentScripts(tools);
                 logger.debug(`Broadcasted ${tools.length} normalized tools after config update`);
@@ -1052,7 +1130,11 @@ function broadcastToolsUpdateToContentScripts(tools: any[]) {
  *
  * @param config - The updated server configuration
  */
-function broadcastConfigUpdateToContentScripts(config: { uri: string; connectionType?: string }) {
+function broadcastConfigUpdateToContentScripts(config: {
+  uri: string;
+  connectionType?: string;
+  hasAuthToken?: boolean;
+}) {
   logger.debug(`Broadcasting config update to content scripts: ${config.uri}`);
 
   const broadcastMessage: BaseMessage & { payload: ServerConfigUpdatedBroadcast } = {

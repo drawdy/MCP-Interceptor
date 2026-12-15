@@ -422,7 +422,7 @@ The tools from all configured and successfully started MCP Servers will be avail
 
 1. Confirm `http://127.0.0.1:3006/healthz` responds on the proxy machine.
 2. Click the **MCP-Interceptor toolbar icon** (pin it from Chrome's Extensions menu if hidden). This opens the configuration and authorization page shown by the extension.
-3. Enter `http://localhost:3006/sse` in **MCP Server Endpoint** and select **SSE** for **Transport**.
+3. Enter `http://localhost:3006/sse` in **MCP Server Endpoint** and select **SSE** for **Transport** (if your server or `MCP-Proxy` requires Bearer authentication via `--auth-token` / `MCP_PROXY_AUTH_TOKEN`, enter the token in **Auth Token (Optional)**; leave it empty otherwise).
 4. Check **Chrome permission scope**, then click **Grant access and connect**. This click is required to request access; merely entering the URL or refreshing the sidebar is insufficient.
 5. If Chrome displays a host-access confirmation, choose **Allow**. If access was already granted, Chrome may skip the prompt.
 6. Wait for **Connected**, then return to the AI chat and refresh the sidebar's server/tool list if needed.

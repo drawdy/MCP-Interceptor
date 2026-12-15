@@ -36,6 +36,10 @@ const ServerStatus: React.FC<ServerStatusProps> = ({ status: initialStatus }) =>
   const [lastReconnectTime, setLastReconnectTime] = useState<string>('');
   const [serverUri, setServerUri] = useState<string>(serverConfig.uri || '');
   const [connectionType, setConnectionType] = useState<ConnectionType>(serverConfig.connectionType || 'sse');
+  const [authTokenInput, setAuthTokenInput] = useState<string>('');
+  const [showAuthToken, setShowAuthToken] = useState<boolean>(false);
+  const [clearAuthToken, setClearAuthToken] = useState<boolean>(false);
+  const [hasAuthToken, setHasAuthToken] = useState<boolean>(Boolean(serverConfig.hasAuthToken));
   const [statusMessage, setStatusMessage] = useState<string>('');
   const [hasBackgroundError, setHasBackgroundError] = useState<boolean>(false);
   const [isEditingUri, setIsEditingUri] = useState<boolean>(false);
@@ -108,7 +112,7 @@ const ServerStatus: React.FC<ServerStatusProps> = ({ status: initialStatus }) =>
   }, [communicationMethods]);
 
   const updateServerConfig = useCallback(
-    async (config: { uri: string; connectionType: ConnectionType }) => {
+    async (config: { uri: string; connectionType: ConnectionType; authToken?: string }) => {
       try {
         if (!communicationMethods.updateServerConfig) {
           throw new Error('Communication method unavailable');
@@ -136,7 +140,10 @@ const ServerStatus: React.FC<ServerStatusProps> = ({ status: initialStatus }) =>
       setConnectionType(serverConfig.connectionType);
       logMessage(`[ServerStatus] Updated connection type from config: ${serverConfig.connectionType}`);
     }
-  }, [serverConfig.uri, serverConfig.connectionType, isEditingUri, isEditingConnectionType]);
+    if (typeof serverConfig.hasAuthToken === 'boolean') {
+      setHasAuthToken(serverConfig.hasAuthToken);
+    }
+  }, [serverConfig.uri, serverConfig.connectionType, serverConfig.hasAuthToken, isEditingUri, isEditingConnectionType]);
 
   // Force immediate connection status check on mount
   useEffect(() => {
@@ -286,6 +293,9 @@ const ServerStatus: React.FC<ServerStatusProps> = ({ status: initialStatus }) =>
             setConnectionType(config.connectionType);
             logMessage(`[ServerStatus] Initial connection type loaded: ${config.connectionType}`);
           }
+          if (typeof config.hasAuthToken === 'boolean') {
+            setHasAuthToken(config.hasAuthToken);
+          }
           setConfigFetched(true);
         } else {
           logMessage('[ServerStatus] No valid server configuration received from background storage');
@@ -393,7 +403,14 @@ const ServerStatus: React.FC<ServerStatusProps> = ({ status: initialStatus }) =>
       setLastErrorMessage(errorMessage); // Store the detailed error message
 
       // Display the enhanced error message in the status
-      if (errorMessage.includes('404') || errorMessage.includes('not found')) {
+      if (errorMessage.includes('401') || /unauthorized/i.test(errorMessage)) {
+        setStatusMessage(
+          t(
+            'Authentication failed (401). Please check your Bearer token in server settings.',
+            '认证失败 (401)，请在服务器设置中检查 Bearer Token 配置。',
+          ),
+        );
+      } else if (errorMessage.includes('404') || errorMessage.includes('not found')) {
         setStatusMessage(
           t(
             'Server URL not found (404). Please verify your MCP server URL and ensure the server is running.',
@@ -529,16 +546,27 @@ const ServerStatus: React.FC<ServerStatusProps> = ({ status: initialStatus }) =>
     try {
       logMessage(`[ServerStatus] Saving server URI: ${serverUri} with connection type: ${connectionType}`);
 
-      // Update server config using Zustand store
-      setServerConfig({ uri: serverUri, connectionType });
+      const nextHasAuthToken = clearAuthToken ? false : authTokenInput.trim() ? true : hasAuthToken;
+      const updatePayload: { uri: string; connectionType: ConnectionType; authToken?: string } = {
+        uri: serverUri,
+        connectionType,
+        ...(clearAuthToken ? { authToken: '' } : authTokenInput.trim() ? { authToken: authTokenInput.trim() } : {}),
+      };
+
+      // Update server config using Zustand store (never storing raw authToken)
+      setServerConfig({ uri: serverUri, connectionType, hasAuthToken: nextHasAuthToken });
 
       // Also update via background communication for backward compatibility
-      await updateServerConfig({ uri: serverUri, connectionType });
+      await updateServerConfig(updatePayload);
       logMessage('[ServerStatus] Server config updated successfully');
 
       // Clear the editing flags since we successfully saved
       setIsEditingUri(false);
       setIsEditingConnectionType(false);
+      setHasAuthToken(nextHasAuthToken);
+      setAuthTokenInput('');
+      setClearAuthToken(false);
+      setShowAuthToken(false);
 
       // Trigger reconnect
       const success = await forceReconnect();
@@ -896,12 +924,76 @@ const ServerStatus: React.FC<ServerStatusProps> = ({ status: initialStatus }) =>
                   </div>
                 </div>
               </div>
+              <div className="mb-4">
+                <label
+                  htmlFor="server-auth-token"
+                  className="block mb-2 text-slate-600 dark:text-slate-400 font-medium">
+                  {t('Auth Token (Optional)', '认证令牌 (可选)')}
+                </label>
+                <div className="flex items-center gap-2">
+                  <input
+                    id="server-auth-token"
+                    type={showAuthToken ? 'text' : 'password'}
+                    value={authTokenInput}
+                    onChange={e => {
+                      setAuthTokenInput(e.target.value);
+                      if (e.target.value.trim()) {
+                        setClearAuthToken(false);
+                      }
+                    }}
+                    disabled={clearAuthToken}
+                    autoComplete="off"
+                    spellCheck={false}
+                    placeholder={
+                      hasAuthToken && !clearAuthToken
+                        ? t('Token configured — enter new token to replace', '已配置 Token — 输入新 Token 可替换')
+                        : t('Optional Bearer token', '可选 Bearer Token')
+                    }
+                    className="flex-1 min-w-0 px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white dark:bg-slate-800 dark:border-slate-600 dark:text-slate-200 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:ring-2 focus:ring-blue-500 dark:focus:ring-blue-600 focus:border-transparent outline-none transition-all duration-200 hover:border-slate-400 dark:hover:border-slate-500 disabled:opacity-60"
+                  />
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setShowAuthToken(prev => !prev)}
+                    className="h-9 px-2.5 text-xs shrink-0">
+                    {showAuthToken ? t('Hide', '隐藏') : t('Show', '显示')}
+                  </Button>
+                </div>
+                {hasAuthToken && (
+                  <div className="mt-1.5 flex items-center justify-between text-xs">
+                    <span className="text-slate-500 dark:text-slate-400">
+                      {clearAuthToken
+                        ? t('Saved token will be cleared on save.', '保存后将清除已保存的 Token。')
+                        : t('A Bearer token is currently saved.', '当前已保存 Bearer Token。')}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setClearAuthToken(prev => !prev);
+                        setAuthTokenInput('');
+                      }}
+                      className="text-rose-600 hover:text-rose-700 dark:text-rose-400 dark:hover:text-rose-300 underline font-medium">
+                      {clearAuthToken ? t('Undo clear token', '取消清除') : t('Clear saved token', '清除已保存令牌')}
+                    </button>
+                  </div>
+                )}
+                <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                  {t(
+                    'Sent as Authorization: Bearer header for SSE and Streamable HTTP. Leave empty to keep existing or disable.',
+                    '用于 SSE 与 Streamable HTTP 的 Authorization: Bearer 请求头；留空则保持当前设置或不启用。',
+                  )}
+                </p>
+              </div>
               <div className="flex justify-end gap-2">
                 <Button
                   onClick={() => {
                     setShowSettings(false);
                     setIsEditingUri(false);
                     setIsEditingConnectionType(false);
+                    setAuthTokenInput('');
+                    setClearAuthToken(false);
+                    setShowAuthToken(false);
                     // Reset to stored config when canceling
                     if (serverConfig.uri) {
                       setServerUri(serverConfig.uri);
@@ -1002,6 +1094,15 @@ const ServerStatus: React.FC<ServerStatusProps> = ({ status: initialStatus }) =>
                       : connectionType === 'streamable-http'
                         ? 'Streamable HTTP'
                         : 'SSE'}
+                  </span>
+                </div>
+
+                <div className="flex justify-between items-center py-1">
+                  <span className="font-medium text-slate-700 dark:text-slate-200">
+                    {t('Authentication:', '认证方式：')}
+                  </span>
+                  <span className="text-slate-600 dark:text-slate-300">
+                    {hasAuthToken ? t('Bearer token configured', '已配置 Bearer Token') : t('None', '无')}
                   </span>
                 </div>
 

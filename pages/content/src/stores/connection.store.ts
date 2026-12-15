@@ -29,6 +29,7 @@ export interface ConnectionState {
 const defaultServerConfig: ServerConfig = {
   uri: '', // No endpoint is assumed until the user configures one
   connectionType: 'sse',
+  hasAuthToken: false,
   timeout: 5000, // ms
   retryAttempts: 3,
   retryDelay: 2000, // ms
@@ -67,8 +68,12 @@ export const useConnectionStore = create<ConnectionState>()(
       },
 
       setServerConfig: (config: Partial<ServerConfig>) => {
+        const { authToken, ...safeConfig } = config;
+        if (authToken !== undefined && safeConfig.hasAuthToken === undefined) {
+          safeConfig.hasAuthToken = Boolean(authToken.trim());
+        }
         set(state => ({
-          serverConfig: { ...state.serverConfig, ...config },
+          serverConfig: { ...state.serverConfig, ...safeConfig },
         }));
         logger.debug('[ConnectionStore] Server config updated:', get().serverConfig);
       },

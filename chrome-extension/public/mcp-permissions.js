@@ -1,6 +1,10 @@
 (() => {
   const serverUrlInput = document.getElementById('server-url');
   const connectionTypeSelect = document.getElementById('connection-type');
+  const authTokenInput = document.getElementById('auth-token');
+  const toggleTokenButton = document.getElementById('toggle-token');
+  const labelAuthToken = document.getElementById('label-auth-token');
+  const authTokenHint = document.getElementById('auth-token-hint');
   const serverHostElement = document.getElementById('server-host');
   const grantButton = document.getElementById('grant-connect');
   const statusElement = document.getElementById('status');
@@ -170,6 +174,13 @@
       subtitle: 'Configure and connect to your MCP server.',
       serverEndpoint: 'MCP SERVER ENDPOINT',
       transport: 'TRANSPORT',
+      authTokenLabel: 'AUTH TOKEN (OPTIONAL)',
+      authTokenPlaceholder: 'Optional Bearer token',
+      authTokenHint: 'Sent as Authorization: Bearer header for SSE and Streamable HTTP. Leave empty if not required.',
+      showToken: 'Show',
+      hideToken: 'Hide',
+      showTokenAria: 'Show token',
+      hideTokenAria: 'Hide token',
       docPrefix: 'To run the Proxy Server, see the ',
       docLinkText: 'documentation',
       docSuffix: '.',
@@ -206,6 +217,13 @@
       subtitle: '配置并连接您的 MCP 服务器。',
       serverEndpoint: 'MCP 服务器地址',
       transport: '传输协议 (TRANSPORT)',
+      authTokenLabel: '认证令牌 (可选)',
+      authTokenPlaceholder: '可选 Bearer Token',
+      authTokenHint: '用于 SSE 与 Streamable HTTP 的 Authorization: Bearer 请求头；若服务端未开启鉴权可留空。',
+      showToken: '显示',
+      hideToken: '隐藏',
+      showTokenAria: '显示令牌',
+      hideTokenAria: '隐藏令牌',
       docPrefix: '运行 Proxy Server 查看 ',
       docLinkText: '说明',
       docSuffix: '。',
@@ -242,6 +260,21 @@
     return I18N[currentLang] || I18N.en;
   }
 
+  function normalizeAuthToken(value) {
+    if (typeof value !== 'string') return '';
+    const trimmed = value.trim();
+    if (!trimmed) return '';
+    return trimmed.replace(/^bearer\s+/i, '').trim();
+  }
+
+  function updateTokenToggleLabel() {
+    if (!authTokenInput || !toggleTokenButton) return;
+    const d = dict();
+    const isVisible = authTokenInput.type === 'text';
+    toggleTokenButton.textContent = isVisible ? d.hideToken : d.showToken;
+    toggleTokenButton.setAttribute('aria-label', isVisible ? d.hideTokenAria : d.showTokenAria);
+  }
+
   function applyStaticTranslations() {
     const d = dict();
     document.documentElement.lang = currentLang;
@@ -252,6 +285,10 @@
     if (headerSubtitle) headerSubtitle.textContent = d.subtitle;
     if (labelServerUrl) labelServerUrl.textContent = d.serverEndpoint;
     if (labelTransport) labelTransport.textContent = d.transport;
+    if (labelAuthToken) labelAuthToken.textContent = d.authTokenLabel;
+    if (authTokenInput) authTokenInput.placeholder = d.authTokenPlaceholder;
+    if (authTokenHint) authTokenHint.textContent = d.authTokenHint;
+    updateTokenToggleLabel();
     if (grantButton) grantButton.textContent = d.grantConnect;
     if (footerNote) footerNote.textContent = d.footer;
     if (labelSitesTitle) labelSitesTitle.textContent = d.sitesTitle;
@@ -440,6 +477,7 @@
         ...consentKeys,
         'mcpServerUrl',
         'mcpConnectionType',
+        'mcpAuthToken',
         'mcpLanguage',
         'mcpDisabledSites',
       ]);
@@ -462,6 +500,9 @@
       connectionTypeSelect.value = connectionType;
       serverUrlInput.value =
         typeof stored.mcpServerUrl === 'string' && stored.mcpServerUrl.trim() ? stored.mcpServerUrl : '';
+      if (authTokenInput) {
+        authTokenInput.value = typeof stored.mcpAuthToken === 'string' ? stored.mcpAuthToken : '';
+      }
       updatePermissionSummary();
     } catch (error) {
       grantButton.disabled = true;
@@ -483,6 +524,13 @@
   }
 
   serverUrlInput.addEventListener('input', updatePermissionSummary);
+
+  if (toggleTokenButton && authTokenInput) {
+    toggleTokenButton.addEventListener('click', () => {
+      authTokenInput.type = authTokenInput.type === 'password' ? 'text' : 'password';
+      updateTokenToggleLabel();
+    });
+  }
 
   connectionTypeSelect.addEventListener('change', () => {
     const previousDefault = getDefaultUrl(connectionType);
@@ -526,6 +574,7 @@
       await chrome.storage.local.set({
         mcpServerUrl: permission.url,
         mcpConnectionType: connectionType,
+        mcpAuthToken: normalizeAuthToken(authTokenInput ? authTokenInput.value : ''),
       });
 
       setStatus(d.statusConnecting);

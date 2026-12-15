@@ -48,6 +48,21 @@
           <option value="streamable-http">Streamable HTTP</option>
           <option value="websocket">WebSocket</option>
         </select>
+
+        <label id="label-auth-token" for="auth-token" class="eyebrow">AUTH TOKEN (OPTIONAL)</label>
+        <div class="token-row">
+          <input
+            id="auth-token"
+            type="password"
+            autocomplete="off"
+            spellcheck="false"
+            placeholder="Optional Bearer token" />
+          <button id="toggle-token" type="button" class="toggle-token" aria-label="Show token">Show</button>
+        </div>
+        <p id="auth-token-hint" class="muted">
+          Sent as Authorization: Bearer header for SSE and Streamable HTTP. Leave empty if not required.
+        </p>
+
         <p id="server-host" class="muted"></p>
         <p id="proxy-doc-hint" class="muted">
           To run the Proxy Server, see the

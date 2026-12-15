@@ -2,8 +2,9 @@ import { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import type { ITransportPlugin, PluginMetadata, PluginConfig } from '../../types/plugin.js';
+import type { StreamableHttpPluginConfig } from '../../types/config.js';
+import { buildAuthHeaders, sanitizePluginConfigForLogging } from '../../utils/auth.js';
 import { createLogger } from '@extension/shared/lib/logger';
-
 
 const logger = createLogger('StreamableHttpPlugin');
 
@@ -13,14 +14,15 @@ export class StreamableHttpPlugin implements ITransportPlugin {
     version: '1.0.0',
     transportType: 'streamable-http',
     description: 'Streamable HTTP transport for MCP protocol',
-    author: 'MCP-Interceptor'
+    author: 'MCP-Interceptor',
   };
 
+  private config: StreamableHttpPluginConfig = {};
   private transport: Transport | null = null;
 
   async initialize(config: PluginConfig): Promise<void> {
-    // Configuration can be used for future enhancements
-    logger.debug(`Initialized with config:`, config);
+    this.config = { ...config } as StreamableHttpPluginConfig;
+    logger.debug(`Initialized with config:`, sanitizePluginConfigForLogging(this.config));
   }
 
   async connect(uri: string): Promise<Transport> {
@@ -44,7 +46,10 @@ export class StreamableHttpPlugin implements ITransportPlugin {
       logger.debug(`Creating Streamable HTTP transport for: ${url.toString()}`);
 
       // Create streamable HTTP transport
-      const transport = new StreamableHTTPClientTransport(url);
+      const headers = buildAuthHeaders(this.config.authToken, this.config.headers);
+      const transport = headers
+        ? new StreamableHTTPClientTransport(url, { requestInit: { headers } })
+        : new StreamableHTTPClientTransport(url);
 
       // Return the transport without testing
       // The main client will handle the connection test
@@ -55,7 +60,9 @@ export class StreamableHttpPlugin implements ITransportPlugin {
 
       // Enhanced error messages for Streamable HTTP-specific issues
       let enhancedError = errorMessage;
-      if (errorMessage.includes('404')) {
+      if (errorMessage.includes('401') || /unauthorized/i.test(errorMessage)) {
+        enhancedError = 'Authentication failed (401). Verify your Bearer token configuration.';
+      } else if (errorMessage.includes('404')) {
         enhancedError = 'Streamable HTTP endpoint not found (404). Verify the server URL and endpoint path.';
       } else if (errorMessage.includes('timeout')) {
         enhancedError = 'Streamable HTTP connection timeout. The server may be slow or unreachable.';
@@ -156,31 +163,40 @@ export class StreamableHttpPlugin implements ITransportPlugin {
 
       if (capabilities?.resources) {
         promises.push(
-          client.listResources().then(({ resources }) => {
-            resources.forEach(item => primitives.push({ type: 'resource', value: item }));
-          }).catch(error => {
-            logger.warn('[StreamableHttpPlugin] Failed to list resources:', error);
-          }),
+          client
+            .listResources()
+            .then(({ resources }) => {
+              resources.forEach(item => primitives.push({ type: 'resource', value: item }));
+            })
+            .catch(error => {
+              logger.warn('[StreamableHttpPlugin] Failed to list resources:', error);
+            }),
         );
       }
 
       if (capabilities?.tools) {
         promises.push(
-          client.listTools().then(({ tools }) => {
-            tools.forEach(item => primitives.push({ type: 'tool', value: item }));
-          }).catch(error => {
-            logger.warn('[StreamableHttpPlugin] Failed to list tools:', error);
-          }),
+          client
+            .listTools()
+            .then(({ tools }) => {
+              tools.forEach(item => primitives.push({ type: 'tool', value: item }));
+            })
+            .catch(error => {
+              logger.warn('[StreamableHttpPlugin] Failed to list tools:', error);
+            }),
         );
       }
 
       if (capabilities?.prompts) {
         promises.push(
-          client.listPrompts().then(({ prompts }) => {
-            prompts.forEach(item => primitives.push({ type: 'prompt', value: item }));
-          }).catch(error => {
-            logger.warn('[StreamableHttpPlugin] Failed to list prompts:', error);
-          }),
+          client
+            .listPrompts()
+            .then(({ prompts }) => {
+              prompts.forEach(item => primitives.push({ type: 'prompt', value: item }));
+            })
+            .catch(error => {
+              logger.warn('[StreamableHttpPlugin] Failed to list prompts:', error);
+            }),
         );
       }
 
