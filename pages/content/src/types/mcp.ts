@@ -52,6 +52,9 @@ export interface AvailableToolsProps {
 // Server configuration interface
 export interface ServerConfig {
   uri: string;
+  connectionType?: string;
+  hasAuthToken?: boolean;
+  authToken?: string;
 }
 
 // Interface for the background communication hook

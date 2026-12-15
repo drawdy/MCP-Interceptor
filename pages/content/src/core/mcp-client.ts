@@ -684,7 +684,15 @@ class McpClient {
       throw new Error('McpClient not initialized');
     }
 
-    logMessage(`[McpClient] Updating server config: ${JSON.stringify(config)}`);
+    const sanitizedLogConfig =
+      config.authToken !== undefined
+        ? {
+            ...config,
+            authToken: '[REDACTED]',
+            hasAuthToken: Boolean(config.authToken.trim()),
+          }
+        : config;
+    logMessage(`[McpClient] Updating server config: ${JSON.stringify(sanitizedLogConfig)}`);
 
     try {
       const response = await contextBridge.sendMessage(

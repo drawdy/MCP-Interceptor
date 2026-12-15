@@ -13,6 +13,7 @@ export interface SSEPluginConfig extends PluginConfig {
   connectionTimeout?: number;
   readTimeout?: number;
   headers?: Record<string, string>;
+  authToken?: string;
 }
 
 export interface WebSocketPluginConfig extends PluginConfig {
@@ -28,6 +29,7 @@ export interface StreamableHttpPluginConfig extends PluginConfig {
   connectionTimeout?: number;
   readTimeout?: number;
   headers?: Record<string, string>;
+  authToken?: string;
   fallbackToSSE?: boolean;
   maxRetries?: number;
 }

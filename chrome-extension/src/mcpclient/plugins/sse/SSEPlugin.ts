@@ -5,6 +5,7 @@ import { LoggingMessageNotificationSchema } from '@modelcontextprotocol/sdk/type
 
 import type { ITransportPlugin, PluginMetadata, PluginConfig } from '../../types/plugin.js';
 import type { SSEPluginConfig } from '../../types/config.js';
+import { buildAuthHeaders, sanitizePluginConfigForLogging } from '../../utils/auth.js';
 import { createLogger } from '@extension/shared/lib/logger';
 
 const logger = createLogger('SSEPlugin');
@@ -29,9 +30,11 @@ export class SSEPlugin implements ITransportPlugin {
       connectionTimeout: 5000,
       readTimeout: 30000,
       ...config,
+      authToken: (config as SSEPluginConfig).authToken,
+      headers: (config as SSEPluginConfig).headers,
     } as SSEPluginConfig;
 
-    logger.debug(`Initialized with config:`, this.config);
+    logger.debug(`Initialized with config:`, sanitizePluginConfigForLogging(this.config));
   }
 
   async connect(uri: string): Promise<Transport> {
@@ -55,7 +58,10 @@ export class SSEPlugin implements ITransportPlugin {
       logger.debug(`Creating SSE transport for: ${url.toString()}`);
 
       // Create SSE transport
-      const transport = new SSEClientTransport(url);
+      const headers = buildAuthHeaders(this.config.authToken, this.config.headers);
+      const transport = headers
+        ? new SSEClientTransport(url, { requestInit: { headers } })
+        : new SSEClientTransport(url);
 
       // Return the transport without testing
       // The main client will handle the connection test
@@ -66,7 +72,9 @@ export class SSEPlugin implements ITransportPlugin {
 
       // Enhanced error messages for SSE-specific issues
       let enhancedError = errorMessage;
-      if (errorMessage.includes('404')) {
+      if (errorMessage.includes('401') || /unauthorized/i.test(errorMessage)) {
+        enhancedError = 'Authentication failed (401). Verify your Bearer token configuration.';
+      } else if (errorMessage.includes('404')) {
         enhancedError = 'SSE endpoint not found (404). Verify the server URL and SSE endpoint path.';
       } else if (errorMessage.includes('timeout')) {
         enhancedError = 'SSE connection timeout. The server may be slow or the endpoint may not support SSE.';
@@ -119,10 +127,6 @@ export class SSEPlugin implements ITransportPlugin {
       keepAlive: true,
       connectionTimeout: 5000,
       readTimeout: 30000,
-      headers: {
-        Accept: 'text/event-stream',
-        'Cache-Control': 'no-cache',
-      },
     };
   }
 

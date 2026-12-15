@@ -13,6 +13,7 @@ import { DEFAULT_CLIENT_CONFIG } from '../types/config.js';
 import type { TransportType, ITransportPlugin, PluginConfig } from '../types/plugin.js';
 import type { Primitive, NormalizedTool, PrimitivesResponse } from '../types/primitives.js';
 import type { AllEvents } from '../types/events.js';
+import { normalizeAuthToken, sanitizePluginConfigForLogging } from '../utils/auth.js';
 import { createLogger } from '@extension/shared/lib/logger';
 
 /**
@@ -57,6 +58,8 @@ export class McpClient extends EventEmitter<AllEvents> {
   private client: Client | null = null;
   private activePlugin: ITransportPlugin | null = null;
   private activeTransport: Transport | null = null;
+  private activeUri: string | null = null;
+  private activeAuthToken: string = '';
   private isConnectedFlag: boolean = false;
   private connectionPromise: Promise<void> | null = null;
   private healthCheckTimer: NodeJS.Timeout | null = null;
@@ -91,7 +94,14 @@ export class McpClient extends EventEmitter<AllEvents> {
       this.emit('registry:plugins-loaded', data);
     });
 
-    logger.debug('[McpClient] Initialized with config:', this.config);
+    logger.debug('[McpClient] Initialized with config:', {
+      ...this.config,
+      plugins: {
+        sse: sanitizePluginConfigForLogging(this.config.plugins.sse),
+        websocket: sanitizePluginConfigForLogging(this.config.plugins.websocket),
+        'streamable-http': sanitizePluginConfigForLogging(this.config.plugins['streamable-http']),
+      },
+    });
     this.emit('client:initialized', { config: this.config });
   }
 
@@ -125,19 +135,31 @@ export class McpClient extends EventEmitter<AllEvents> {
   }
 
   async connect(request: ConnectionRequest): Promise<void> {
-    // If same connection type and already connected, skip
-    if (this.isConnectedFlag && this.activePlugin?.metadata.transportType === request.type) {
+    const requestedToken = normalizeAuthToken(
+      request.config?.authToken ?? this.config.plugins[request.type]?.authToken,
+    );
+    const matchesCurrentConnection =
+      this.activePlugin?.metadata.transportType === request.type &&
+      this.activeUri === request.uri &&
+      this.activeAuthToken === requestedToken;
+
+    // If same connection type, URI, and token and already connected, skip
+    if (this.isConnectedFlag && matchesCurrentConnection) {
       logger.debug(`Already connected via ${request.type}, skipping`);
       return;
     }
 
-    // If there's a connection in progress, wait for it but check if it's for the same URI
+    // If there's a connection in progress, wait for it and check if it matches
     if (this.connectionPromise) {
       logger.debug('[McpClient] Connection already in progress, waiting...');
       try {
         await this.connectionPromise;
-        // Check if the completed connection is what we wanted
-        if (this.isConnectedFlag && this.activePlugin?.metadata.transportType === request.type) {
+        if (
+          this.isConnectedFlag &&
+          this.activePlugin?.metadata.transportType === request.type &&
+          this.activeUri === request.uri &&
+          this.activeAuthToken === requestedToken
+        ) {
           logger.debug('[McpClient] Existing connection matches request');
           return;
         }
@@ -148,9 +170,9 @@ export class McpClient extends EventEmitter<AllEvents> {
       }
     }
 
-    // Disconnect from current connection if switching types
-    if (this.isConnectedFlag && this.activePlugin?.metadata.transportType !== request.type) {
-      logger.debug(`Switching from ${this.activePlugin?.metadata.transportType} to ${request.type}`);
+    // Disconnect from current connection if switching transport, URI, or token
+    if (this.isConnectedFlag) {
+      logger.debug(`Reconnecting from ${this.activePlugin?.metadata.transportType} to ${request.type}`);
       await this.disconnect();
     }
 
@@ -176,7 +198,7 @@ export class McpClient extends EventEmitter<AllEvents> {
       }
 
       // Get the plugin configuration
-      const finalConfig = {
+      const finalConfig: PluginConfig = {
         ...this.config.plugins[type],
         ...pluginConfig,
       };
@@ -240,18 +262,27 @@ export class McpClient extends EventEmitter<AllEvents> {
       // Add timeout to prevent hanging
       const connectionTimeout = 30000; // 30 seconds
       const connectionPromise = this.client.connect(transport);
+      let timeoutId: ReturnType<typeof setTimeout> | undefined;
       const timeoutPromise = new Promise<never>((_, reject) => {
-        setTimeout(() => {
+        timeoutId = setTimeout(() => {
           reject(new Error(`MCP client connection timeout after ${connectionTimeout}ms`));
         }, connectionTimeout);
       });
 
-      await Promise.race([connectionPromise, timeoutPromise]);
+      try {
+        await Promise.race([connectionPromise, timeoutPromise]);
+      } finally {
+        if (timeoutId !== undefined) {
+          clearTimeout(timeoutId);
+        }
+      }
       logger.debug(`MCP client connected successfully`);
 
       // Store connection state
       this.activePlugin = plugin;
       this.activeTransport = transport;
+      this.activeUri = uri;
+      this.activeAuthToken = normalizeAuthToken(finalConfig.authToken);
       this.isConnectedFlag = true;
 
       // Clear cache on new connection
@@ -350,6 +381,8 @@ export class McpClient extends EventEmitter<AllEvents> {
     }
 
     this.activeTransport = null;
+    this.activeUri = null;
+    this.activeAuthToken = '';
     this.isConnectedFlag = false;
     this.clearPrimitivesCache();
   }
@@ -499,7 +532,7 @@ export class McpClient extends EventEmitter<AllEvents> {
     return {
       isConnected: this.isConnectedFlag,
       type: this.activePlugin?.metadata.transportType || null,
-      uri: null, // Could store this if needed
+      uri: this.activeUri,
       pluginInfo: this.activePlugin?.metadata || null,
     };
   }

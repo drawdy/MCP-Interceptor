@@ -12,6 +12,8 @@ export type ConnectionType = 'sse' | 'websocket' | 'streamable-http';
 export interface ServerConfig {
   uri: string;
   connectionType: ConnectionType;
+  hasAuthToken?: boolean;
+  authToken?: string;
   timeout: number;
   retryAttempts: number;
   retryDelay: number;
