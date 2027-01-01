@@ -38,7 +38,7 @@
     "@types/chrome": "0.3.9",
     "@types/node": "^26.6.11",
     "magic-string": "^1.4.5",
-    "ts-loader": "^9.6.2"
+    "ts-loader": "^10.0.1"
   },
   "author": "drawdy (https://github.com/drawdy)",
   "bugs": {
